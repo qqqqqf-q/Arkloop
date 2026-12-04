@@ -31,6 +31,7 @@ func (r *shimRows) Err() error {
 	if r.rows != nil {
 		err := r.rows.Err()
 		if err != nil {
+			recordSQLiteLockError(err)
 			r.releaseGuard()
 		}
 		return err

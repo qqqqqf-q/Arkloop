@@ -1,4 +1,5 @@
-import { onMount, Show } from "solid-js"
+import { createEffect, onCleanup, onMount, Show } from "solid-js"
+import { useRenderer } from "@opentui/solid"
 import { ChatView } from "./ChatView"
 import { ModelSelect } from "./ModelSelect"
 import { SessionList } from "./SessionList"
@@ -6,10 +7,22 @@ import { EffortSelect } from "./EffortSelect"
 import type { ApiClient } from "../api/client"
 import { createRunHandler } from "../hooks/useRun"
 import { useKeybindings } from "../hooks/useKeybindings"
-import { applyCurrentModel, applyCurrentPersona, currentModel, currentPersona, focusInput, overlay } from "../store/app"
+import {
+  applyCurrentModel,
+  applyCurrentPersona,
+  currentModel,
+  currentPersona,
+  currentThreadId,
+  currentThreadTitle,
+  focusInput,
+  overlay,
+  setCurrentThreadTitle,
+} from "../store/app"
 import { defaultModel, listFlatModels } from "../lib/models"
 import { handleSlashCommand } from "../lib/commands"
 import { readLastModel } from "../lib/threadMode"
+import { setDebugInfo, streaming } from "../store/chat"
+import type { SubmitMode } from "./InputBar"
 import type { MessageComposePayload } from "../api/types"
 
 interface Props {
@@ -17,8 +30,27 @@ interface Props {
 }
 
 export function App(props: Props) {
-  const { sendMessage } = createRunHandler(props.client)
+  const { submit, cancel } = createRunHandler(props.client)
+  const renderer = useRenderer()
   useKeybindings()
+
+  // 切换会话时取标题；新会话的标题稍后由 thread.title.updated 事件补上
+  createEffect(() => {
+    const threadId = currentThreadId()
+    setCurrentThreadTitle(null)
+    if (!threadId) return
+    props.client.getThread(threadId)
+      .then((thread) => {
+        if (currentThreadId() === threadId) setCurrentThreadTitle(thread.title?.trim() || null)
+      })
+      .catch((err) => setDebugInfo(`thread:title ${err instanceof Error ? err.message : String(err)}`))
+  })
+
+  createEffect(() => {
+    const title = currentThreadTitle()
+    renderer.setTerminalTitle(title ? `${title} · Arkloop` : "Arkloop")
+  })
+  onCleanup(() => renderer.setTerminalTitle(""))
 
   onMount(async () => {
     if (!currentPersona()) {
@@ -32,9 +64,9 @@ export function App(props: Props) {
     applyCurrentModel(model.id, model.label, model.supportsReasoning, model.contextLength)
   })
 
-  async function submitInput(payload: MessageComposePayload) {
-    if (payload.images.length === 0 && payload.text && await handleSlashCommand(props.client, payload.text)) return
-    await sendMessage(payload)
+  async function submitInput(payload: MessageComposePayload, mode: SubmitMode) {
+    if (!streaming() && payload.images.length === 0 && payload.text && await handleSlashCommand(props.client, payload.text)) return
+    await submit(payload, mode)
   }
 
   return (
@@ -46,7 +78,7 @@ export function App(props: Props) {
         if (!overlay()) focusInput()
       }}
     >
-      <ChatView onSubmit={submitInput} />
+      <ChatView onSubmit={submitInput} onCancel={cancel} />
       <Show when={overlay() === "model"}>
         <ModelSelect client={props.client} />
       </Show>

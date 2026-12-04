@@ -46,6 +46,7 @@ const (
 	commandSessionsList commandRoute = "sessions.list"
 	commandSessionsChat commandRoute = "sessions.resume"
 	commandPlugin       commandRoute = "plugin"
+	commandTUI          commandRoute = "tui"
 )
 
 type routedCommand struct {
@@ -67,11 +68,6 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) < 2 {
-		printUsage()
-		return &exitError{2}
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -82,6 +78,8 @@ func run() error {
 	}
 
 	switch route.kind {
+	case commandTUI:
+		return cmdTUI(route.args)
 	case commandVersion:
 		return cmdVersion(route.args)
 	case commandRun:
@@ -109,7 +107,10 @@ func run() error {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `usage: ark <command> [flags]
+	fmt.Fprintln(os.Stderr, `usage: ark [--resume <session-id>] [--host <url>]
+       ark <command> [flags]
+
+without a command, ark opens the terminal UI
 
 commands:
   version                        print CLI version
@@ -125,8 +126,8 @@ commands:
 }
 
 func routeCommand(args []string) (routedCommand, error) {
-	if len(args) == 0 {
-		return routedCommand{}, errors.New("missing command")
+	if len(args) == 0 || isTUIFlag(args[0]) {
+		return routedCommand{kind: commandTUI, args: args}, nil
 	}
 
 	switch args[0] {

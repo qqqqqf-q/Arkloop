@@ -1,5 +1,4 @@
-import type { TurnSegment } from "./runTurns"
-import { redactDataUrlsInString } from "../../../shared/src/debugPayloadRedact.ts"
+import { jsonStringifyForDebugDisplay, redactDataUrlsInString } from "../../../shared/src/debugPayloadRedact.ts"
 import { pickLogicalToolName } from "../../../shared/src/tool-names.ts"
 
 export type ToolRenderItem = {
@@ -12,15 +11,17 @@ export type ToolRenderItem = {
   resultLineCount?: number
 }
 
-export type MessageRenderSegment =
-  | { kind: "assistant"; text: string; isFinal?: boolean }
-  | { kind: "tool"; tool: ToolRenderItem }
+export type ToolDetail = {
+  argsText?: string
+  resultText?: string
+}
 
 type LiveToolCall = {
   toolName: string
   arguments: Record<string, unknown>
   result?: unknown
   errorClass?: string
+  errorMessage?: string
 }
 
 const COUNT_KEYS = ["count", "total", "result_count", "results_count", "match_count", "file_count", "line_count"]
@@ -251,6 +252,15 @@ function extractResultContent(result: unknown): { content: string; lineCount: nu
     const inner = extractResultContent(record["result"])
     if (inner) return inner
   }
+  // ask_user：单字段回答是字符串，表单回答是 { 字段: 值 }
+  const answer = record["user_response"]
+  if (answer != null && answer !== "") {
+    const answerRecord = asRecord(answer)
+    const lines = answerRecord
+      ? Object.entries(answerRecord).map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : String(value)}`)
+      : String(answer).split("\n")
+    return { content: lines.join("\n"), lineCount: lines.length }
+  }
   const text =
     record["stdout"] ?? record["output"] ?? record["content"] ?? record["text"] ?? record["message"] ?? record["matches"]
   if (typeof text === "string" && text.trim()) {
@@ -310,55 +320,6 @@ export function summarizeToolRenderItem(input: {
   }
 }
 
-export function compressTurnSegments(segments: readonly TurnSegment[]): MessageRenderSegment[] {
-  const output: MessageRenderSegment[] = []
-  const toolIndexByCallId = new Map<string, number>()
-
-  for (const segment of segments) {
-    if (segment.kind === "assistant") {
-      output.push({ kind: "assistant", text: segment.text, isFinal: segment.isFinal })
-      continue
-    }
-
-    if (segment.kind === "tool_call") {
-      const tool = summarizeToolRenderItem({
-        toolName: segment.toolName,
-        args: segment.argsJSON,
-      })
-      output.push({ kind: "tool", tool })
-      if (segment.toolCallId) {
-        toolIndexByCallId.set(segment.toolCallId, output.length - 1)
-      }
-      continue
-    }
-
-    const tool = summarizeToolRenderItem({
-      toolName: segment.toolName,
-      result: segment.resultJSON,
-      errorClass: segment.errorClass,
-    })
-    const existingIndex = segment.toolCallId ? toolIndexByCallId.get(segment.toolCallId) : undefined
-    if (existingIndex != null) {
-      const existing = output[existingIndex]
-      if (existing?.kind === "tool") {
-        existing.tool = {
-          ...existing.tool,
-          status: tool.status,
-          errorSummary: tool.errorSummary,
-          resultContent: tool.resultContent,
-          resultLineCount: tool.resultLineCount,
-        }
-        continue
-      }
-    }
-    if (tool.status === "error") {
-      output.push({ kind: "tool", tool })
-    }
-  }
-
-  return output
-}
-
 export function summarizeLiveToolCall(call: LiveToolCall): ToolRenderItem {
   return summarizeToolRenderItem({
     toolName: call.toolName,
@@ -366,4 +327,27 @@ export function summarizeLiveToolCall(call: LiveToolCall): ToolRenderItem {
     result: call.result,
     errorClass: call.errorClass,
   })
+}
+
+export function describeToolDetail(call: LiveToolCall): ToolDetail {
+  const result = call.result === undefined ? call.errorMessage : call.result
+  return {
+    argsText: Object.keys(call.arguments).length > 0 ? formatDetailValue(call.arguments) : undefined,
+    resultText: result === undefined ? undefined : formatDetailValue(result),
+  }
+}
+
+// 顶层对象按字段展开，字符串原样输出，避免 stdout 之类的多行文本被转义成一行 JSON
+function formatDetailValue(value: unknown): string {
+  if (typeof value === "string") return redactDataUrlsInString(value)
+  const record = asRecord(value)
+  if (!record) return jsonStringifyForDebugDisplay(value)
+  return Object.entries(record).map(([key, field]) => {
+    const text = typeof field === "string" ? redactDataUrlsInString(field) : jsonStringifyForDebugDisplay(field)
+    return text.includes("\n") ? `${key}:\n${indentLines(text)}` : `${key}: ${text}`
+  }).join("\n")
+}
+
+function indentLines(text: string): string {
+  return text.replace(/\n+$/, "").split("\n").map((line) => `  ${line}`).join("\n")
 }

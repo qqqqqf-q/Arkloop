@@ -1,0 +1,3 @@
+# 去掉 LLM 耗时，让 SQLite 写入成为瓶颈。
+name: bench-instant
+timing: { mode: recorded, scale: 0.001 }

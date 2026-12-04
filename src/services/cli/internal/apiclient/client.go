@@ -132,6 +132,31 @@ func (c *Client) ListLlmProviders(ctx context.Context) ([]LlmProvider, error) {
 	return resp, nil
 }
 
+// CreateLlmProviderInput 对应 POST /v1/llm-providers 的请求体。
+type CreateLlmProviderInput struct {
+	Name          string `json:"name"`
+	Provider      string `json:"provider"`
+	APIKey        string `json:"api_key"`
+	BaseURL       string `json:"base_url,omitempty"`
+	OpenAIAPIMode string `json:"openai_api_mode,omitempty"`
+}
+
+func (c *Client) CreateLlmProvider(ctx context.Context, in CreateLlmProviderInput) (LlmProvider, error) {
+	var resp LlmProvider
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/llm-providers?scope=user", in, &resp); err != nil {
+		return LlmProvider{}, fmt.Errorf("create llm provider: %w", err)
+	}
+	return resp, nil
+}
+
+func (c *Client) CreateLlmProviderModel(ctx context.Context, providerID string, model string) error {
+	body := map[string]any{"model": model, "show_in_picker": true}
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/llm-providers/"+providerID+"/models?scope=user", body, nil); err != nil {
+		return fmt.Errorf("create llm provider model: %w", err)
+	}
+	return nil
+}
+
 func (c *Client) ListThreads(ctx context.Context, limit int) ([]Thread, error) {
 	return c.ListThreadsBefore(ctx, limit, "", "")
 }

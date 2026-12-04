@@ -134,7 +134,7 @@ func TestAgentLoopExecutesToolCalls(t *testing.T) {
 			ToolBudget:          map[string]any{"foo": "bar"},
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -234,7 +234,7 @@ func TestAgentLoopHeartbeatDecisionEndsRunWithoutSecondLlmTurn(t *testing.T) {
 			CancelSignal:        func() bool { return false },
 			PipelineRC:          pipelineRC,
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("heartbeat_decision")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -377,7 +377,7 @@ func TestAgentLoopTelegramReplySetsRefAndContinues(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("telegram_reply")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -429,7 +429,7 @@ func TestAgentLoopTelegramReplyFailureContinues(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("telegram_reply")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -486,6 +486,7 @@ func TestAgentLoopTelegramReactAndReplyKeepBothToolResultsInHistory(t *testing.T
 			CancelSignal:        func() bool { return false },
 		},
 		llm.Request{
+			Tools:    declaredTools("telegram_react", "telegram_reply"),
 			Model:    "stub",
 			Messages: []llm.Message{{Role: "user", Content: []llm.TextPart{{Text: "hi"}}}},
 		},
@@ -556,7 +557,7 @@ func TestAgentLoopTelegramSendFileSuccessContinuesToNextLlmCall(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("telegram_send_file")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -608,7 +609,7 @@ func TestAgentLoopTelegramSendFileFailureKeepsToolResultReplay(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("telegram_send_file")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -658,7 +659,7 @@ func TestAgentLoopTelegramReactSuccessContinuesToNextLlmCall(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("telegram_react")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -721,7 +722,7 @@ func TestAgentLoopTelegramReactEmptyFollowupCompletesWithoutRetry(t *testing.T) 
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("telegram_react")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -794,7 +795,7 @@ func TestAgentLoopExecutesMultipleToolCallsInParallel(t *testing.T) {
 			ToolBudget:          map[string]any{"foo": "bar"},
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("slow_echo")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -853,7 +854,7 @@ func TestAgentLoopEmitsToolCallBeforeExecutorReturns(t *testing.T) {
 				ToolBudget:          map[string]any{},
 				CancelSignal:        func() bool { return false },
 			},
-			llm.Request{Model: "stub"},
+			llm.Request{Model: "stub", Tools: declaredTools("echo")},
 			emitter,
 			func(ev events.RunEvent) error {
 				eventCh <- ev
@@ -944,7 +945,7 @@ func TestAgentLoopAggregatesUsageAcrossTurns(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -1000,7 +1001,7 @@ func TestAgentLoopEmitsContextPressureAnchorOnTurnCompleted(t *testing.T) {
 			ToolExecutor:        buildEchoDispatcher(t),
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub", Messages: requestMessages},
+		llm.Request{Model: "stub", Tools: declaredTools("echo"), Messages: requestMessages},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -1029,6 +1030,7 @@ func TestAgentLoopEmitsContextPressureAnchorOnTurnCompleted(t *testing.T) {
 	requestEstimate := llm.EstimateRequestJSONBytes(llm.Request{
 		Model:    "stub",
 		Messages: requestMessages,
+		Tools:    declaredTools("echo"),
 	})
 	wantEstimate := int64(requestEstimate / 4)
 	if wantEstimate < 1 {
@@ -1123,7 +1125,7 @@ func TestAgentLoopCompactsBeforeSecondTurnWhenToolOutputInflatesContext(t *testi
 			CancelSignal:        func() bool { return false },
 			PipelineRC:          pipelineRC,
 		},
-		llm.Request{Model: "gpt-4o", Messages: requestMessages},
+		llm.Request{Model: "gpt-4o", Tools: declaredTools("echo"), Messages: requestMessages},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -1191,7 +1193,7 @@ func TestAgentLoopAggregatesUsageIntoRunFailed(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -1263,7 +1265,7 @@ func TestAgentLoopSearchToolTurnDoesNotInjectAssistantText(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error { return nil },
 	)
@@ -2293,7 +2295,7 @@ func TestAgentLoopDedupToolResultMessageInjection(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error { return nil },
 	)
@@ -2356,7 +2358,7 @@ func TestAgentLoopDoesNotDedupErrorToolResultMessageInjection(t *testing.T) {
 			ToolExecutor:        executor,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error { return nil },
 	)
@@ -2407,7 +2409,7 @@ func TestAgentLoopPureContinuationDoesNotConsumeReasoningBudget(t *testing.T) {
 		PerToolSoftLimits:      tools.DefaultPerToolSoftLimits(),
 		ToolExecutor:           buildContinuationDispatcher(t, []bool{true, false}),
 		CancelSignal:           func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("exec_command", "continue_process")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -2462,6 +2464,7 @@ func TestAgentLoopAppliesPromptCachePlanOnFollowupTurns(t *testing.T) {
 			},
 		},
 	}, llm.Request{
+		Tools: declaredTools("echo"),
 		Model: "stub",
 		Messages: []llm.Message{{
 			Role:    "user",
@@ -2809,7 +2812,7 @@ func TestAgentLoopZeroReasoningIterationsMeansUnlimited(t *testing.T) {
 		ToolExecutor:        dispatcher,
 		ToolTimeoutMs:       intPtr(1000),
 		CancelSignal:        func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("echo")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -2840,7 +2843,7 @@ func TestAgentLoopContinuationBudgetExceededReturnsToolResultError(t *testing.T)
 		PerToolSoftLimits:      tools.DefaultPerToolSoftLimits(),
 		ToolExecutor:           dispatcher,
 		CancelSignal:           func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("exec_command", "continue_process")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -2875,7 +2878,7 @@ func TestAgentLoopMixedTurnConsumesContinuationBudget(t *testing.T) {
 		PerToolSoftLimits:      tools.DefaultPerToolSoftLimits(),
 		ToolExecutor:           dispatcher,
 		CancelSignal:           func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("exec_command", "echo", "continue_process")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -2909,7 +2912,7 @@ func TestAgentLoopIterHookOnlyRunsOnReasoningTurns(t *testing.T) {
 			hooks = append(hooks, iter)
 			return "", false, nil
 		},
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error { return nil })
+	}, llm.Request{Model: "stub", Tools: declaredTools("exec_command", "echo", "continue_process")}, emitter, func(ev events.RunEvent) error { return nil })
 	if err != nil {
 		t.Fatalf("loop.Run failed: %v", err)
 	}
@@ -2998,7 +3001,7 @@ func TestAgentLoopSteeringOrderAndToolRounds(t *testing.T) {
 			PollSteeringInput:   poll,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error {
 			if ev.Type == "run.steering_injected" {
@@ -3046,7 +3049,7 @@ func TestAgentLoopToolRoundDrainsSteeringBeforeNextTurn(t *testing.T) {
 			PollSteeringInput:   poll,
 			CancelSignal:        func() bool { return false },
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo")},
 		emitter,
 		func(ev events.RunEvent) error {
 			if ev.Type == "run.steering_injected" {
@@ -3117,7 +3120,7 @@ func TestAgentLoopContinuationLimitExceededReturnsToolResultError(t *testing.T) 
 		PerToolSoftLimits:      limits,
 		ToolExecutor:           dispatcher,
 		CancelSignal:           func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("exec_command", "continue_process")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -3980,6 +3983,7 @@ func TestAgentLoopPreservesCompletedAssistantMessageAcrossTurns(t *testing.T) {
 			CancelSignal:        func() bool { return false },
 		},
 		llm.Request{
+			Tools:    declaredTools("echo"),
 			Model:    "stub",
 			Messages: []llm.Message{{Role: "user", Content: []llm.TextPart{{Text: "hi"}}}},
 		},
@@ -4042,6 +4046,7 @@ func TestAgentLoopSecondRequestHistoryKeepsCanonicalToolNameForProviderExecutor(
 			CancelSignal:        func() bool { return false },
 		},
 		llm.Request{
+			Tools:    declaredTools("web_search"),
 			Model:    "stub",
 			Messages: []llm.Message{{Role: "user", Content: []llm.TextPart{{Text: "hi"}}}},
 		},
@@ -4318,7 +4323,7 @@ func TestAskUserLoopIntercept(t *testing.T) {
 				return userAnswer, true
 			},
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("ask_user")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -4391,7 +4396,7 @@ func TestAskUserNoWaitForInput(t *testing.T) {
 			CancelSignal:        func() bool { return false },
 			// WaitForInput is nil
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("ask_user")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -4436,7 +4441,7 @@ func TestAskUserPausedTimeout(t *testing.T) {
 				return "", false
 			},
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("ask_user")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -4491,7 +4496,7 @@ func TestAgentLoopSerialFailureMarksRemainingToolsSkipped(t *testing.T) {
 		ToolExecutor:         dispatcher,
 		MaxParallelToolCalls: 1,
 		CancelSignal:         func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("echo_serial")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -4547,7 +4552,7 @@ func TestAgentLoopRunDeadlineStopsBlockingTool(t *testing.T) {
 		ToolExecutor:        dispatcher,
 		RunDeadline:         30 * time.Millisecond,
 		CancelSignal:        func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("echo")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -4601,7 +4606,7 @@ func TestAgentLoopIdleTimeoutStopsBlockingTool(t *testing.T) {
 		RunIdleTimeout:      30 * time.Millisecond,
 		RunDeadline:         time.Hour,
 		CancelSignal:        func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("echo")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -4801,7 +4806,7 @@ func TestAskUserMixedWithRegularTools(t *testing.T) {
 				return `{"choice":"b"}`, true
 			},
 		},
-		llm.Request{Model: "stub"},
+		llm.Request{Model: "stub", Tools: declaredTools("echo", "ask_user")},
 		emitter,
 		func(ev events.RunEvent) error {
 			got = append(got, ev)
@@ -4988,7 +4993,7 @@ func TestAgentLoopCostBudgetNotExceeded(t *testing.T) {
 		ToolExecutor:        executor,
 		MaxCostMicros:       int64Ptr(100000),
 		CancelSignal:        func() bool { return false },
-	}, llm.Request{Model: "stub"}, emitter, func(ev events.RunEvent) error {
+	}, llm.Request{Model: "stub", Tools: declaredTools("echo")}, emitter, func(ev events.RunEvent) error {
 		got = append(got, ev)
 		return nil
 	})
@@ -5003,7 +5008,6 @@ func TestAgentLoopCostBudgetNotExceeded(t *testing.T) {
 		}
 	}
 }
-
 
 func newCompactPipelineRC(gateway llm.Gateway, keepLast int, keepTools int) *pipeline.RunContext {
 	return &pipeline.RunContext{
@@ -5056,4 +5060,13 @@ func joinTestMessageText(message llm.Message) string {
 		b.WriteString(part.Text)
 	}
 	return b.String()
+}
+
+// agentcore 只执行请求里声明过的工具，测试请求需按模型可见的工具集声明。
+func declaredTools(names ...string) []llm.ToolSpec {
+	specs := make([]llm.ToolSpec, 0, len(names))
+	for _, name := range names {
+		specs = append(specs, llm.ToolSpec{Name: name, JSONSchema: map[string]any{"type": "object"}})
+	}
+	return specs
 }

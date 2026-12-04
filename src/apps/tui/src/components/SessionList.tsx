@@ -1,6 +1,7 @@
 import { createResource } from "solid-js"
 import { currentThreadId, setOverlay, setCurrentThreadId, setTokenUsage } from "../store/app"
-import { clearChat } from "../store/chat"
+import { clearChat, replaceHistory, setError } from "../store/chat"
+import { loadThreadTurns } from "../lib/threadHistory"
 import type { ApiClient } from "../api/client"
 import { PickerOverlay } from "./PickerOverlay"
 import { isWorkThread } from "../lib/threadMode"
@@ -12,12 +13,21 @@ interface Props {
 export function SessionList(props: Props) {
   const [threads] = createResource(() => props.client.listThreads(20))
 
-  function handleSelect(value: string) {
-    clearChat()
+  async function handleSelect(value: string) {
     if (value === "__new__") {
+      clearChat()
       setCurrentThreadId(null)
     } else {
-      setCurrentThreadId(value)
+      // 先拉历史再切换，失败时停留在当前会话
+      try {
+        const turns = await loadThreadTurns(props.client, value)
+        replaceHistory(turns)
+        setCurrentThreadId(value)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+        setOverlay(null)
+        return
+      }
     }
     setTokenUsage({ input: 0, output: 0, context: 0 })
     setOverlay(null)

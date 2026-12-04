@@ -13,6 +13,7 @@ func translateError(err error) error {
 	if err == nil {
 		return nil
 	}
+	recordSQLiteLockError(err)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pgx.ErrNoRows
 	}

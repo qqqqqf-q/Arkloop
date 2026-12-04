@@ -44,6 +44,7 @@ import (
 	"arkloop/services/worker/internal/subagentctl"
 	"arkloop/services/worker/internal/tools"
 	"arkloop/services/worker/internal/tools/builtin"
+	"arkloop/services/worker/internal/tools/builtin/askuser"
 	readtool "arkloop/services/worker/internal/tools/builtin/read"
 
 	"github.com/google/uuid"
@@ -474,6 +475,7 @@ func TestDesktopCancelGuardFeedsAskUserInput(t *testing.T) {
 		ThreadID:        threadID,
 		CreatedByUserID: &userID,
 	}, gateway)
+	rc.FinalSpecs = []llm.ToolSpec{askuser.LlmSpec}
 
 	var got []events.RunEvent
 	handler := pipeline.Build(

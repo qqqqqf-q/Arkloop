@@ -9,6 +9,7 @@ import { parseArgs } from 'util'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const workspaceRoot = resolve(__dirname, '..', '..', '..', '..')
 const outDir = resolve(__dirname, '..', 'cli-bin')
+const tuiDir = resolve(workspaceRoot, 'src', 'apps', 'tui')
 
 const ALL_TARGETS = [
   { platform: 'darwin', arch: 'arm64' },
@@ -21,8 +22,8 @@ const ALL_TARGETS = [
 const PLATFORM_MAP = { darwin: 'darwin', linux: 'linux', win32: 'windows' }
 const ARCH_MAP = { arm64: 'arm64', x64: 'amd64' }
 
-function binaryName(platform, arch) {
-  const name = `ark-${platform}-${arch}`
+function binaryName(prefix, platform, arch) {
+  const name = `${prefix}-${platform}-${arch}`
   return platform === 'win32' ? `${name}.exe` : name
 }
 
@@ -38,7 +39,7 @@ function buildTarget({ platform, arch }) {
   if (!goos) throw new Error(`unsupported platform: ${platform}`)
   if (!goarch) throw new Error(`unsupported arch: ${arch}`)
 
-  const outFile = resolve(outDir, binaryName(platform, arch))
+  const outFile = resolve(outDir, binaryName('ark', platform, arch))
   mkdirSync(outDir, { recursive: true })
 
   const cgoEnabled = platform === 'darwin' ? '1' : '0'
@@ -61,6 +62,15 @@ function buildTarget({ platform, arch }) {
       GOARCH: goarch,
       CGO_ENABLED: cgoEnabled,
     },
+  })
+
+  // ark 不带子命令时会启动同目录下的 arkloop-tui
+  // TUI 编进了目标平台的 @opentui/core 原生包，缺包时 bun 会直接报错
+  const tuiOutFile = resolve(outDir, binaryName('arkloop-tui', platform, arch))
+  console.log(`[build-cli] tui output: ${tuiOutFile}`)
+  execFileSync('bun', ['run', 'build.ts', '--platform', platform, '--arch', arch, '--outfile', tuiOutFile], {
+    cwd: tuiDir,
+    stdio: 'inherit',
   })
 
   console.log(`[build-cli] done: ${platform}/${arch}`)

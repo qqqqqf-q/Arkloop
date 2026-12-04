@@ -1,13 +1,14 @@
 import type { KeyEvent, TextareaRenderable } from "@opentui/core"
 import { usePaste, useRenderer } from "@opentui/solid"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show, type Accessor } from "solid-js"
 import type { MessageComposePayload, PendingImageAttachment } from "../api/types"
 import { effortSymbol, formatEffort } from "../lib/effort"
 import { addEntry, historyDown, historyUp, loadHistory, saveHistory } from "../lib/history"
-import { streaming } from "../store/chat"
+import { inputRequest, queuedMessages, streaming, type RunInputRequest } from "../store/chat"
 import { CHAT_CONTENT_GUTTER, CHAT_PREFIX_WIDTH } from "../lib/chatLayout"
 import { activeText, tuiTheme } from "../lib/theme"
-import { resolvePastedImage } from "../lib/clipboard"
+import { readSystemClipboardImage, resolvePastedImage } from "../lib/clipboard"
+import { imagePlaceholder, referencedImageIds, trailingPlaceholderLength } from "../lib/imagePlaceholders"
 import {
   connected,
   currentEffort,
@@ -16,14 +17,18 @@ import {
   currentPersonaLabel,
   currentThreadId,
   exitConfirmPending,
+  expandedView,
   registerInputFocus,
   setExitConfirmPending,
   setOverlay,
   tokenUsage,
 } from "../store/app"
 
+export type SubmitMode = "steer" | "queue"
+
 interface Props {
-  onSubmit: (payload: MessageComposePayload) => void | Promise<void>
+  onSubmit: (payload: MessageComposePayload, mode: SubmitMode) => void | Promise<void>
+  onCancel: () => void
 }
 
 interface SlashCommand {
@@ -46,11 +51,14 @@ const slashCommands: SlashCommand[] = [
   { command: "/effort <level>", insert: "/effort ", description: "none|minimal|low|medium|high|max" },
 ]
 
+// 编号跨消息递增，和输入历史里残留的占位符不会撞号
+let nextImageId = 1
+
 export function InputBar(props: Props) {
   let input: TextareaRenderable
   const renderer = useRenderer()
   const [text, setText] = createSignal("")
-  const [images, setImages] = createSignal<PendingImageAttachment[]>([])
+  const pastedImages = new Map<number, PendingImageAttachment>()
   const [selectedIndex, setSelectedIndex] = createSignal(0)
   const [historyBrowsing, setHistoryBrowsing] = createSignal(false)
 
@@ -75,44 +83,58 @@ export function InputBar(props: Props) {
     const usage = tokenUsage()
     const parts: string[] = []
     if (usage.input > 0 || usage.output > 0) {
-      parts.push(`tokens ${usage.input}/${usage.output}`)
+      parts.push(`usage ${formatTokenCount(usage.input)}/${formatTokenCount(usage.output)}`)
     }
     if (usage.context > 0) {
-      parts.push(`ctx ${usage.context}`)
+      parts.push(`ctx ${formatTokenCount(usage.context)}`)
     }
     return parts.length > 0 ? parts.join(" · ") : null
   }
 
+  const hintText = () => {
+    if (suggestions().length > 0) return "tab 补全"
+    if (expandedView()) return "ctrl+o 收起"
+    if (inputRequest()) return "enter 回答 · esc 取消"
+    if (streaming()) return "enter 插话 · tab 排队 · esc 取消"
+    return "/ 命令"
+  }
+
+  const placeholderText = () => {
+    const request = inputRequest()
+    if (request) return request.fields.length === 1 ? "Answer..." : "key=value per line..."
+    return streaming() ? "Steer the running task..." : "Type a message or / for commands..."
+  }
+
   usePaste((event) => {
-    if (!input || input.isDestroyed || !input.focused || streaming()) return
+    if (!input || input.isDestroyed || !input.focused) return
     const image = resolvePastedImage(event)
     if (!image) return
     event.preventDefault()
-    setImages((current) => [...current, image])
-    input.focus()
+    attachImage(image)
   })
+
+  function attachImage(image: PendingImageAttachment) {
+    const id = nextImageId++
+    pastedImages.set(id, image)
+    input.insertText(imagePlaceholder(id))
+    input.focus()
+  }
 
   function clearComposer() {
     input?.clear()
     setText("")
-    setImages([])
+    pastedImages.clear()
     setHistoryBrowsing(false)
   }
 
-  function removeLastImage() {
-    setImages((current) => current.slice(0, -1))
-  }
-
-  function removeImage(index: number) {
-    setImages((current) => current.filter((_, currentIndex) => currentIndex !== index))
-  }
-
-  function submit() {
-    if (streaming() || !input || input.isDestroyed) return
+  function submit(mode: SubmitMode = "steer") {
+    if (!input || input.isDestroyed) return
     const value = (input.plainText ?? "").trim()
-    const pendingImages = images()
-    if (!value && pendingImages.length === 0) return
-    props.onSubmit({ text: value, images: pendingImages })
+    if (!value) return
+    const pendingImages = referencedImageIds(value)
+      .map((id) => pastedImages.get(id))
+      .filter((image): image is PendingImageAttachment => image !== undefined)
+    props.onSubmit({ text: value, images: pendingImages }, mode)
     if (value) {
       history = addEntry(history, value)
       saveHistory(history)
@@ -158,7 +180,7 @@ export function InputBar(props: Props) {
     if (event.ctrl && event.name === "c") {
       event.preventDefault()
       const value = (input?.plainText ?? "").trim()
-      const hasDraft = value.length > 0 || images().length > 0
+      const hasDraft = value.length > 0
 
       // tier 1: input has content — clear and save to history
       if (hasDraft) {
@@ -203,6 +225,39 @@ export function InputBar(props: Props) {
       exitConfirmTimer = null
     }
 
+    if (event.name === "escape" && streaming() && suggestions().length === 0) {
+      event.preventDefault()
+      props.onCancel()
+      return
+    }
+
+    // run 进行中 Tab 把消息排到本次 run 之后；ask_user 等待回答时不排队
+    if (event.name === "tab" && streaming() && !inputRequest() && suggestions().length === 0) {
+      event.preventDefault()
+      submit("queue")
+      return
+    }
+
+    // 剪贴板只有图片时终端不会发出 paste 事件，截图只能靠 Ctrl+V 主动读系统剪贴板
+    if (event.ctrl && event.name === "v") {
+      const image = readSystemClipboardImage()
+      if (!image) return
+      event.preventDefault()
+      attachImage(image)
+      return
+    }
+
+    // 占位符整体删除，避免留下半截 [Image #
+    if (event.name === "backspace" && input) {
+      // cursorOffset 按显示宽度计（中文占 2），要用同单位的 getTextRange 取光标前文本
+      const length = trailingPlaceholderLength(input.getTextRange(0, input.cursorOffset))
+      if (length > 0) {
+        event.preventDefault()
+        for (let i = 0; i < length; i++) input.deleteCharBackward()
+        return
+      }
+    }
+
     // slash command suggestions take priority
     if (suggestions().length > 0) {
       if (event.name === "up") {
@@ -235,12 +290,6 @@ export function InputBar(props: Props) {
       return
     }
 
-    if (event.name === "backspace" && (input?.plainText ?? "").length === 0 && images().length > 0) {
-      event.preventDefault()
-      removeLastImage()
-      return
-    }
-
     // history navigation (no suggestions active)
     if (event.name === "up") {
       const current = (input?.plainText ?? "")
@@ -269,15 +318,30 @@ export function InputBar(props: Props) {
   }
 
   return (
-    <box
-      position="absolute"
-      left={0}
-      right={0}
-      bottom={0}
-      zIndex={40}
-      width="100%"
-      flexDirection="column"
-    >
+    <box zIndex={40} width="100%" flexShrink={0} flexDirection="column">
+      <Show when={inputRequest()}>
+        {(request: Accessor<RunInputRequest>) => (
+          <box flexDirection="column" width="100%" paddingLeft={CHAT_CONTENT_GUTTER + CHAT_PREFIX_WIDTH} paddingRight={1} paddingBottom={1}>
+            <text content={request().message} fg={tuiTheme.warning ?? tuiTheme.primary} wrapMode="word" />
+            <For each={request().fields}>
+              {(field) => (
+                <text
+                  content={`${request().fields.length > 1 ? `${field.key}: ` : ""}${field.title}${field.required ? " *" : ""}${fieldHint(field.type, field.options)}`}
+                  fg={tuiTheme.textMuted}
+                  wrapMode="word"
+                />
+              )}
+            </For>
+          </box>
+        )}
+      </Show>
+      <Show when={queuedMessages().length > 0}>
+        <box flexDirection="column" width="100%" paddingLeft={CHAT_CONTENT_GUTTER + CHAT_PREFIX_WIDTH} paddingRight={1}>
+          <For each={queuedMessages()}>
+            {(item) => <text content={`↳ ${firstLine(item.text)}`} fg={tuiTheme.textMuted} truncate />}
+          </For>
+        </box>
+      </Show>
       <box
         position="relative"
         width="100%"
@@ -319,24 +383,6 @@ export function InputBar(props: Props) {
             </box>
           </box>
         </Show>
-        <Show when={images().length > 0}>
-          <box
-            width="100%"
-            flexDirection="column"
-            paddingLeft={CHAT_CONTENT_GUTTER + CHAT_PREFIX_WIDTH}
-            paddingRight={1}
-            paddingTop={1}
-          >
-            <For each={images()}>
-              {(image, index) => (
-                <box flexDirection="row" justifyContent="space-between" gap={1}>
-                  <text content={`${image.filename} · ${formatBytes(image.size)}`} fg={tuiTheme.textMuted} wrapMode="word" />
-                  <text content="×" fg={tuiTheme.textMuted} onMouseUp={() => removeImage(index())} />
-                </box>
-              )}
-            </For>
-          </box>
-        </Show>
         <box
           width="100%"
           flexDirection="row"
@@ -366,7 +412,7 @@ export function InputBar(props: Props) {
               }}
               onKeyDown={handleKeyDown}
               keyBindings={keyBindings}
-              placeholder={streaming() ? "Waiting for response..." : "Type a message or / for commands..."}
+              placeholder={placeholderText()}
               placeholderColor={tuiTheme.textMuted}
               textColor={tuiTheme.text}
               focusedTextColor={tuiTheme.text}
@@ -407,27 +453,40 @@ export function InputBar(props: Props) {
                 <text content="·" fg={tuiTheme.border} />
               </Show>
               <text content={connectionText()} fg={connectionColor()} />
-              <Show when={images().length > 0}>
-                <text content="·" fg={tuiTheme.border} />
-                <text content={`${images().length} 图`} fg={tuiTheme.textMuted} />
-              </Show>
               <text content="·" fg={tuiTheme.border} />
-              <text content={suggestions().length > 0 ? "tab 补全" : images().length > 0 ? "退格删图" : "/ 命令"} fg={tuiTheme.textMuted} />
+              <text content={hintText()} fg={expandedView() ? tuiTheme.primary : tuiTheme.textMuted} />
             </>
           }>
             <text content="Press Ctrl+C again to exit" fg={tuiTheme.warning ?? tuiTheme.error} />
           </Show>
         </box>
       </box>
-      <box width="100%" height={1} />
     </box>
   )
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+function fieldHint(type: string, options: string[]): string {
+  if (options.length > 0) {
+    const listed = options.map((option, index) => `${index + 1}.${option}`).join(" ")
+    return type === "array" ? ` (多选，逗号分隔) ${listed}` : ` ${listed}`
+  }
+  return type === "boolean" ? " (y/n)" : ""
+}
+
+function firstLine(text: string): string {
+  return text.split("\n")[0] ?? ""
+}
+
+function formatTokenCount(count: number): string {
+  if (count < 1000) return String(count)
+  if (count < 1_000_000) return `${tenths(count, 100)}k`
+  return `${tenths(count, 100_000)}M`
+}
+
+// 截断到一位小数：四舍五入会把 999_950 显示成 1000k
+function tenths(count: number, unit: number): string {
+  const scaled = Math.floor(count / unit)
+  return scaled % 10 === 0 ? String(scaled / 10) : `${Math.floor(scaled / 10)}.${scaled % 10}`
 }
 
 function historyValue(entries: string[], cursor: number, draft: string): string {

@@ -69,6 +69,10 @@ export class ApiClient {
     return this.request("GET", `/v1/threads?limit=${limit}`)
   }
 
+  async getThread(threadId: string): Promise<Thread> {
+    return this.request("GET", `/v1/threads/${threadId}`)
+  }
+
   async createThread(title?: string): Promise<{ id: string }> {
     return this.request("POST", "/v1/threads", { body: title ? { title } : {} })
   }
@@ -83,7 +87,7 @@ export class ApiClient {
     await this.request("POST", `/v1/threads/${threadId}/messages`, { body: payload })
   }
 
-  async listThreadMessages(threadId: string, limit = 50): Promise<ThreadMessage[]> {
+  async listThreadMessages(threadId: string, limit = 200): Promise<ThreadMessage[]> {
     return this.request("GET", `/v1/threads/${threadId}/messages?limit=${limit}`)
   }
 
@@ -96,8 +100,24 @@ export class ApiClient {
     return this.request("POST", `/v1/threads/${threadId}/runs`, { body })
   }
 
+  async provideRunInput(runId: string, content: string): Promise<void> {
+    await this.request("POST", `/v1/runs/${runId}/input`, { body: { content } })
+  }
+
+  async cancelRun(runId: string): Promise<void> {
+    await this.request("POST", `/v1/runs/${runId}:cancel`, { body: {} })
+  }
+
   async getRun(runId: string): Promise<Run> {
     return this.request("GET", `/v1/runs/${runId}`)
+  }
+
+  /** 已结束 run 的全部事件，不跟随 */
+  async fetchRunEvents(runId: string): Promise<Response> {
+    const url = `${this.config.host}/v1/runs/${runId}/events?follow=false&after_seq=0`
+    return this.authorizedFetch(url, () => ({
+      headers: { "Accept": "text/event-stream" },
+    }))
   }
 
   /** Returns a ReadableStream of SSE events */

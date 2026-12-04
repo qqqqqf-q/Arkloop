@@ -42,6 +42,8 @@ mac:
       to: sidecar/desktop
     - from: cli-bin/ark-darwin-${arch}
       to: cli/ark
+    - from: cli-bin/arkloop-tui-darwin-${arch}
+      to: cli/arkloop-tui
 
 linux:
   category: Development
@@ -56,6 +58,8 @@ linux:
       to: sidecar/desktop
     - from: cli-bin/ark-linux-${arch}
       to: cli/ark
+    - from: cli-bin/arkloop-tui-linux-${arch}
+      to: cli/arkloop-tui
 
 rpm:
   fpm:
@@ -71,6 +75,8 @@ win:
       to: sidecar/desktop.exe
     - from: cli-bin/ark-win32-${arch}.exe
       to: cli/ark.exe
+    - from: cli-bin/arkloop-tui-win32-${arch}.exe
+      to: cli/arkloop-tui.exe
 
 nsis:
   oneClick: false

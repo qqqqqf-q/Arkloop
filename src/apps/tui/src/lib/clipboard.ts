@@ -28,7 +28,7 @@ function readImageFromPasteEvent(event: PasteEvent): PendingImageAttachment | nu
   }
 }
 
-function readSystemClipboardImage(): PendingImageAttachment | null {
+export function readSystemClipboardImage(): PendingImageAttachment | null {
   switch (process.platform) {
     case "darwin":
       return readMacClipboardImage()
@@ -36,6 +36,22 @@ function readSystemClipboardImage(): PendingImageAttachment | null {
       return readWindowsClipboardImage()
     default:
       return readLinuxClipboardImage()
+  }
+}
+
+export function writeSystemClipboardText(text: string): boolean {
+  switch (process.platform) {
+    case "darwin":
+      return spawnSync("pbcopy", { input: text }).status === 0
+    case "win32":
+      return spawnSync("powershell.exe", [
+        "-NoProfile",
+        "-Command",
+        "[Console]::InputEncoding = [Text.Encoding]::UTF8; Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+      ], { input: text }).status === 0
+    default:
+      return spawnSync("wl-copy", [], { input: text }).status === 0 ||
+        spawnSync("xclip", ["-selection", "clipboard", "-i"], { input: text }).status === 0
   }
 }
 

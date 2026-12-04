@@ -1,0 +1,31 @@
+# flowmock 作为零成本 LLM relay：录一次 DeepSeek，之后压测全部走回放。
+# 源码在仓库外，FLOWMOCK_SRC 默认指向 ~/Documents/flowmock。
+name: arkloop-bench
+services:
+  flowmock:
+    build:
+      context: ${FLOWMOCK_SRC:-../../../../flowmock}
+      dockerfile_inline: |
+        FROM node:22-bookworm-slim
+        RUN corepack enable
+        WORKDIR /app
+        COPY . .
+        RUN pnpm install --frozen-lockfile && pnpm run build:web
+        ENV FLOWMOCK_HOST=0.0.0.0 FLOWMOCK_PORT=8787 FLOWMOCK_DATA_DIR=/data
+        EXPOSE 8787
+        CMD ["node", "apps/server/bin/flowmock.js", "--config", "/config/flowmock.yaml"]
+    environment:
+      # 监听 0.0.0.0 时 flowmock 要求 admin key；端口只绑本机回环
+      FLOWMOCK_ADMIN_KEY: ${FLOWMOCK_ADMIN_KEY:-fm-admin-local}
+      # 只回放时上游不会被访问，占位即可
+      UPSTREAM_BASE_URL: ${UPSTREAM_BASE_URL:-http://host.docker.internal:8317}
+      UPSTREAM_HOST: ${UPSTREAM_HOST:-127.0.0.1:8317}
+      UPSTREAM_API_KEY: ${UPSTREAM_API_KEY:-unset}
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./:/config:ro
+      - flowmock-data:/data
+    restart: unless-stopped
+volumes:
+  flowmock-data:

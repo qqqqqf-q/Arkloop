@@ -62,7 +62,7 @@
 
 ## 适配阶段(移植验收后再细化)
 
-适配层位于 `executor/`，把 Arkloop 的现有能力挂到 `agentcore` 的配置项上，不修改 `agentcore` 本身：
+适配层把 Arkloop 的现有能力挂到 `agentcore` 的配置项上，不修改 `agentcore` 本身。实际落点是 `agent/core_*.go`：`Loop.Run` 改由 `agentcore.RunAgentLoop` 驱动，原手写回合控制流删除；请求改写、重试、prompt cache 等 per-turn 逻辑仍是 `agent` 包内的函数，放在同包可以直接复用，`executor/` 调用方与 `agent/loop_test.go` 的回归用例保持不变。
 
 | agentcore 配置项 | Arkloop 来源 |
 |---|---|
@@ -74,11 +74,13 @@
 | `GetSteeringMessages` / `GetFollowUpMessages` | `PollSteeringInput` |
 | `Subscribe` 事件 | 翻译为现有 run event(`message.delta`、`tool.call`、`tool.result`、`llm.turn.completed` 等)，web/TUI/CLI 不改 |
 
+LLM 流相关的 run event(`message.delta`、`llm.request`、`run.segment.*`、`tool.call.delta` 等)携带的字段在 Pi 事件里没有对应，仍由 `StreamFn` 内的 gateway 回调直接发出；`tool.call` / `tool.result` 由 `tool_execution_start` 与工具结果消息的 `message_end` 翻译。agentcore 只执行请求中声明过的工具，未声明的调用返回 `tool.not_registered`。
+
 如果某项 Arkloop 现有行为找不到对应的配置项，先在适配层用已有配置项组合实现；确实无法表达时再讨论，不在 `agentcore` 里加 Arkloop 专属逻辑。
 
 ### 消息模型转换层
 
-适配阶段存在两套消息模型：`agentcore` 使用移植自 Pi 的 `AgentMessage` 及内容块类型，`llm/` 与 replacement compact 使用 `llm.Message` / `llm.Request`(`llm/contract.go`)。两者之间的转换集中在一个文件(`executor/agentcore_messages.go`)，只在两处使用：
+适配阶段存在两套消息模型：`agentcore` 使用移植自 Pi 的 `AgentMessage` 及内容块类型，`llm/` 与 replacement compact 使用 `llm.Message` / `llm.Request`(`llm/contract.go`)。两者之间的转换集中在一个文件(`agent/core_messages.go`)，只在两处使用：
 
 1. `StreamFn`：Pi 上下文 → `llm.Request`；`llm.StreamEvent` → Pi assistant 消息事件
 2. `PrepareRequest`：Pi 上下文 → `llm.Message` 交给 compact，改写结果转回 Pi 上下文

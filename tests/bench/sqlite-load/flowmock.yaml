@@ -1,0 +1,17 @@
+# Arkloop SQLite 压测用的 flowmock 配置。
+# Arkloop provider: openai / chat_completions, base_url http://127.0.0.1:8787/v1
+corpus: [corpus.ndjson]
+scenarioDir: scenarios
+
+# 录制上游（OpenAI 兼容）。宿主机 relay 校验 Host 时用 UPSTREAM_HOST 覆盖。
+targets:
+  - id: upstream
+    baseUrl: ${UPSTREAM_BASE_URL}
+    headers:
+      authorization: "Bearer ${UPSTREAM_API_KEY}"
+      host: ${UPSTREAM_HOST}
+
+keys:
+  - { key: fm-record, name: record upstream, record: upstream }
+  - { key: fm-bench-instant, name: bench instant, replay: bench-instant }
+  - { key: fm-bench-recorded, name: bench recorded timing, replay: default }
